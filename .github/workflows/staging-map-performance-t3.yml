@@ -1,0 +1,248 @@
+name: Staging T3 - map performance
+on:
+  push:
+    branches: ['validation/map-performance-t3']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: staging-map-performance-t3
+  cancel-in-progress: true
+env:
+  STAGING_HEAD: 'bde4710458755d5546dbe9c4391ec57498b77cc5'
+  UPSTREAM_BASE: '727a511b94b0b661a55bbe259e2a52a51faa1506'
+  NODE_OPTIONS: '--max-old-space-size=8192'
+  CI: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STAGING_HEAD }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: |
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          git diff --check "$UPSTREAM_BASE" HEAD
+          git diff --stat "$UPSTREAM_BASE" HEAD
+          npm ci --ignore-scripts
+      - name: Lint and formatting
+        run: |
+          npm run lint
+          git diff --name-only --diff-filter=AM "$UPSTREAM_BASE" HEAD -- '*.ts' '*.mjs' | xargs -r npx prettier --check
+      - name: Knip
+        if: always()
+        run: npm run knip
+      - name: Component inventory
+        if: always()
+        run: |
+          npm run component-tests:check
+          npm run component-tests:test
+      - name: All unit tests
+        if: always()
+        run: npm run test-ci
+  builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [production, staging, uat, local]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STAGING_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: |
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          npm ci --ignore-scripts
+          npm run build-${{ matrix.environment }}
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STAGING_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: |
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          npm ci --ignore-scripts
+          xvfb-run --auto-servernum npm run e2e -- --configuration ci --test-project ${{ matrix.browser }}
+        env:
+          HOME: /root
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: t3-e2e-${{ matrix.browser }}
+          path: playwright-report/
+          retention-days: 7
+  accessibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STAGING_HEAD }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: |
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          npm ci --ignore-scripts
+          xvfb-run --auto-servernum npm run a11y -- --configuration ci
+        env:
+          HOME: /root
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: t3-accessibility
+          path: playwright-report/
+          retention-days: 7
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.STAGING_HEAD }}
+          persist-credentials: false
+      - name: Production Docker image and HTTP compression parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          docker build --build-arg TARGET_ENVIRONMENT=production -t gb3-staging-proof .
+          docker run --rm -d --name gb3-staging-proof -p 127.0.0.1:4200:8080 gb3-staging-proof
+          trap 'docker rm -f gb3-staging-proof >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://localhost:4200/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:4200/ >/dev/null
+          docker exec gb3-staging-proof nginx -t
+          asset=$(docker exec gb3-staging-proof sh -c "find /usr/share/nginx/html -maxdepth 1 -name '*.js.gz' | head -1" | xargs basename)
+          asset=${asset%.gz}
+          test -n "$asset"
+          curl -fsS -H 'Accept-Encoding: identity' "http://localhost:4200/$asset" > "$RUNNER_TEMP/raw.js"
+          curl -fsS --compressed -D "$RUNNER_TEMP/gzip-headers" "http://localhost:4200/$asset" > "$RUNNER_TEMP/decoded.js"
+          grep -iq '^Content-Encoding: gzip' "$RUNNER_TEMP/gzip-headers"
+          cmp "$RUNNER_TEMP/raw.js" "$RUNNER_TEMP/decoded.js"
+          curl -fsS -H 'Accept-Encoding: gzip' -H 'Via: 1.1 test-proxy' -D "$RUNNER_TEMP/proxy-headers" "http://localhost:4200/$asset" > "$RUNNER_TEMP/proxy.gz"
+          grep -iq '^Content-Encoding: gzip' "$RUNNER_TEMP/proxy-headers"
+          gzip -dc "$RUNNER_TEMP/proxy.gz" | cmp "$RUNNER_TEMP/raw.js" -
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and preserve benchmark harness separately
+        run: |
+          cp -a .staging-validation "$RUNNER_TEMP/staging-validation"
+          git checkout --detach "$STAGING_HEAD"
+          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          git diff --check "$UPSTREAM_BASE" HEAD
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Benchmark pinned baseline and exact staging production sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p research-results research
+          cp -a "$RUNNER_TEMP/staging-validation/e2e/." e2e/
+          cp -a "$RUNNER_TEMP/staging-validation/research/." research/
+          git show "$UPSTREAM_BASE":.docker/configfile.conf | sed 's/\$PORT/8080/g' > "$RUNNER_TEMP/gb3-baseline.conf"
+          sed 's/\$PORT/8080/g' .docker/configfile.conf > "$RUNNER_TEMP/gb3-gzip.conf"
+          docker pull nginx:1.31-alpine
+          trap 'docker rm -f gb3-perf >/dev/null 2>&1 || true' EXIT
+          failures=0
+          for variant in baseline all baseline-repeat; do
+            if [[ "$variant" == all ]]; then
+              git restore --source="$STAGING_HEAD" src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts
+              config=gzip
+              export GB3_EXPECT_INITIAL_CAPABILITIES=1 GB3_EXPECT_INITIAL_WMS_TS=0 GB3_REPLAY_WMS_WITHOUT_INITIAL_TS=1
+            else
+              git restore --source="$UPSTREAM_BASE" src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts
+              config=baseline
+              export GB3_EXPECT_INITIAL_CAPABILITIES=7 GB3_EXPECT_INITIAL_WMS_TS=1 GB3_REPLAY_WMS_WITHOUT_INITIAL_TS=0
+            fi
+            if [[ "$variant" == baseline-repeat ]]; then
+              rm -rf dist/browser
+              mkdir -p dist/browser
+              cp -a "$RUNNER_TEMP/baseline-build/." dist/browser/
+            else
+              npx ng build --configuration=e2e > "research-results/$variant-build.log" 2>&1
+            fi
+            if [[ "$variant" == baseline ]]; then
+              mkdir -p "$RUNNER_TEMP/baseline-build"
+              cp -a dist/browser/. "$RUNNER_TEMP/baseline-build/"
+            fi
+            if [[ "$variant" == all ]]; then
+              git diff --exit-code "$STAGING_HEAD" -- src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts Dockerfile .docker/configfile.conf scripts/precompress-assets.mjs
+              node scripts/precompress-assets.mjs dist/browser
+            fi
+            export GB3_INTEGRATED_BENCHMARK=1 GB3_BENCHMARK_VARIANT="$variant"
+            docker run --rm -d --name gb3-perf -p 127.0.0.1:4200:8080 \
+              -v "$PWD/dist/browser:/usr/share/nginx/html:ro" \
+              -v "$PWD/.docker/nginx.conf:/etc/nginx/nginx.conf:ro" \
+              -v "$RUNNER_TEMP/gb3-$config.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31-alpine
+            for attempt in {1..30}; do
+              if curl -fsS http://localhost:4200/ >/dev/null; then break; fi
+              sleep 1
+            done
+            curl -fsS http://localhost:4200/ >/dev/null
+            docker exec gb3-perf nginx -t
+            python research/nginx-system-metrics.py "$variant" before
+            set +e
+            xvfb-run --auto-servernum npx playwright test \
+              e2e/specs/change-background.spec.ts e2e/specs/attribute-filter.spec.ts e2e/specs/map-pan-zoom-rotate.spec.ts \
+              --project chromium --grep 'changes base map when selecting|restores the map after leaving and returning to its route|triggers new WMS requests when attribute filters are applied|Moves the map around and updates scale/pos' \
+              --repeat-each=3 --workers=1 --retries=0 2>&1 | tee "research-results/$variant.log"
+            code=${PIPESTATUS[0]}
+            set -e
+            python research/nginx-system-metrics.py "$variant" after
+            docker rm -f gb3-perf
+            if [[ "$code" -ne 0 ]]; then failures=1; fi
+          done
+          exit "$failures"
+      - name: Report benchmark evidence
+        if: always()
+        run: python research/summarize-integrated.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: t3-benchmark
+          path: research-results/
+          retention-days: 14
