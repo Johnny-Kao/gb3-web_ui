@@ -961,9 +961,9 @@ export class EsriMapService implements MapService {
     const timeSliderConfig = mapItem.settings.timeSliderConfiguration;
     const timeSliderLayerSource = timeSliderConfig.source as TimeSliderLayerSource;
     const timeSliderLayerNames = new Set(timeSliderLayerSource.layers.map((layer) => layer.layerName));
-    const visibleTimeSliderLayers = mapItem.settings.layers.filter(
-      (layer) => this.timeSliderService.isLayerVisible(layer, timeSliderConfig, timeSliderExtent) === true,
-    ).reverse();
+    const visibleTimeSliderLayers = mapItem.settings.layers
+      .filter((layer) => this.timeSliderService.isLayerVisible(layer, timeSliderConfig, timeSliderExtent) === true)
+      .reverse();
     const current = esriLayer.sublayers.toArray();
     const unchanged = current.filter((sublayer) => !timeSliderLayerNames.has(sublayer.name));
     const matches = (sublayer: WMSSublayer | undefined, layer: (typeof visibleTimeSliderLayers)[number]) =>
@@ -983,12 +983,14 @@ export class EsriMapService implements MapService {
     esriSublayers.addMany(
       visibleTimeSliderLayers.map((layer) => {
         const index = available.findIndex((sublayer) => matches(sublayer, layer));
-        return index >= 0 ? available.splice(index, 1)[0] : new WMSSublayer({
-          id: layer.id,
-          name: layer.layer,
-          title: layer.title,
-          visible: true,
-        } as WMSSublayerProperties);
+        return index >= 0
+          ? available.splice(index, 1)[0]
+          : new WMSSublayer({
+              id: layer.id,
+              name: layer.layer,
+              title: layer.title,
+              visible: true,
+            } as WMSSublayerProperties);
       }),
     );
     esriLayer.sublayers = esriSublayers;
@@ -1088,61 +1090,72 @@ export class EsriMapService implements MapService {
     const view = this.getMapView();
     const lifetime = new AbortController();
     this.viewLifetime = lifetime;
-    view.addHandles(reactiveUtils.when(
-      () => view.stationary,
-      () => this.updateMapConfig(),
-    ));
+    view.addHandles(
+      reactiveUtils.when(
+        () => view.stationary,
+        () => this.updateMapConfig(),
+      ),
+    );
 
     // ensure that the reference distance is calculated after the map is ready, since the scale listener only fires after the first change
-    void reactiveUtils.whenOnce(() => view.ready, lifetime.signal).then(() => {
-      if (!lifetime.signal.aborted) this.updateReferenceDistance();
-    }).catch((error: unknown) => {
-      if (!lifetime.signal.aborted) this.errorHandler.handleError(error);
-    });
-    view.addHandles(reactiveUtils.watch(
-      () => view.scale,
-      () => this.updateReferenceDistance(),
-    ));
+    void reactiveUtils
+      .whenOnce(() => view.ready, lifetime.signal)
+      .then(() => {
+        if (!lifetime.signal.aborted) this.updateReferenceDistance();
+      })
+      .catch((error: unknown) => {
+        if (!lifetime.signal.aborted) this.errorHandler.handleError(error);
+      });
+    view.addHandles(
+      reactiveUtils.watch(
+        () => view.scale,
+        () => this.updateReferenceDistance(),
+      ),
+    );
 
-    view.addHandles(reactiveUtils.on(
-      () => view,
-      'click',
-      async (event: ClickEvent) => {
-        // Tool handles all clicks, and as long as a tool is active, but hasn't fully initialized yet, we don't want any interaction on the map.
-        if (this.isToolActive()) {
-          return;
-        }
-
-        if (event.button === EsriMouseButtonType.LeftClick) {
-          const {x, y} = this.transformationService.transform(event.mapPoint);
-          if (this.isEditModeActive()) {
-            this.isEditModeActive.set(false);
-          } else {
-            this.dispatchFeatureInfoRequest(x, y, Math.round(this.getMapView().scale));
-          }
-        } else if (event.button === EsriMouseButtonType.RightClick) {
-          const map = this.getMapView().map;
-          if (!map) {
+    view.addHandles(
+      reactiveUtils.on(
+        () => view,
+        'click',
+        async (event: ClickEvent) => {
+          // Tool handles all clicks, and as long as a tool is active, but hasn't fully initialized yet, we don't want any interaction on the map.
+          if (this.isToolActive()) {
             return;
           }
-          const layersToTest = map.layers.filter((layer) => this.configService.mapConfig.editableLayerIds.includes(layer.id)).toArray();
-          const {results} = await this.getMapView().hitTest(event, {include: layersToTest});
-          if (lifetime.signal.aborted) return;
-          const selectedFeature = HitTestSelectionUtils.selectFeatureFromHitTestResult(results as GraphicHit[]);
-          if (selectedFeature) {
-            this.isEditModeActive.set(true);
-            this.esriToolService.editDrawing(selectedFeature);
-          }
-        }
-      },
-    ));
 
-    view.addHandles(reactiveUtils.watch(
-      () => view.rotation,
-      (rotation) => {
-        this.dispatchRotationEvent(rotation);
-      },
-    ));
+          if (event.button === EsriMouseButtonType.LeftClick) {
+            const {x, y} = this.transformationService.transform(event.mapPoint);
+            if (this.isEditModeActive()) {
+              this.isEditModeActive.set(false);
+            } else {
+              this.dispatchFeatureInfoRequest(x, y, Math.round(this.getMapView().scale));
+            }
+          } else if (event.button === EsriMouseButtonType.RightClick) {
+            const map = this.getMapView().map;
+            if (!map) {
+              return;
+            }
+            const layersToTest = map.layers.filter((layer) => this.configService.mapConfig.editableLayerIds.includes(layer.id)).toArray();
+            const {results} = await this.getMapView().hitTest(event, {include: layersToTest});
+            if (lifetime.signal.aborted) return;
+            const selectedFeature = HitTestSelectionUtils.selectFeatureFromHitTestResult(results as GraphicHit[]);
+            if (selectedFeature) {
+              this.isEditModeActive.set(true);
+              this.esriToolService.editDrawing(selectedFeature);
+            }
+          }
+        },
+      ),
+    );
+
+    view.addHandles(
+      reactiveUtils.watch(
+        () => view.rotation,
+        (rotation) => {
+          this.dispatchRotationEvent(rotation);
+        },
+      ),
+    );
 
     void reactiveUtils
       .whenOnce(() => view.ready && this.transformationService.projectionOperatorLoaded, lifetime.signal)
@@ -1160,38 +1173,45 @@ export class EsriMapService implements MapService {
             calculatedMaxScale: effectiveMaxScale!,
           }),
         );
-      }).catch((error: unknown) => {
+      })
+      .catch((error: unknown) => {
         if (!lifetime.signal.aborted) this.errorHandler.handleError(error);
       });
 
-    view.addHandles(reactiveUtils.on(
-      () => view,
-      'layerview-create',
-      (event: LayerViewCreateEvent) => {
-        this.attachLayerViewListeners(event.layerView);
-      },
-    ));
+    view.addHandles(
+      reactiveUtils.on(
+        () => view,
+        'layerview-create',
+        (event: LayerViewCreateEvent) => {
+          this.attachLayerViewListeners(event.layerView);
+        },
+      ),
+    );
   }
 
   private attachLayerListeners(esriLayer: Layer) {
     // watch and initialize the loading state by observing the 'loadStatus' property
-    esriLayer.addHandles(reactiveUtils.watch(
-      () => esriLayer.loadStatus,
-      (loadStatus) => {
-        this.updateLoadingState(loadStatus, esriLayer.id);
-      },
-    ));
+    esriLayer.addHandles(
+      reactiveUtils.watch(
+        () => esriLayer.loadStatus,
+        (loadStatus) => {
+          this.updateLoadingState(loadStatus, esriLayer.id);
+        },
+      ),
+    );
     this.updateLoadingState(esriLayer.loadStatus, esriLayer.id);
   }
 
   private attachLayerViewListeners(esriLayerView: LayerView) {
     // watch and initialize the view process state by observing the 'updating' property
-    esriLayerView.addHandles(reactiveUtils.watch(
-      () => esriLayerView.updating,
-      (updating) => {
-        this.updateViewProcessState(updating, esriLayerView.layer?.id);
-      },
-    ));
+    esriLayerView.addHandles(
+      reactiveUtils.watch(
+        () => esriLayerView.updating,
+        (updating) => {
+          this.updateViewProcessState(updating, esriLayerView.layer?.id);
+        },
+      ),
+    );
     this.updateViewProcessState(esriLayerView.updating, esriLayerView.layer?.id);
   }
 

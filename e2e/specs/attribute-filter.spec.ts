@@ -14,8 +14,10 @@ test.describe('Attribute filters', () => {
     const images: {service: string; url: string; timestamped: boolean}[] = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
-      if (url.hostname === 'wms.zh.ch' && [...url.searchParams].some(([key, value]) =>
-        key.toLowerCase() === 'request' && value.toLowerCase() === 'getmap')) {
+      if (
+        url.hostname === 'wms.zh.ch' &&
+        [...url.searchParams].some(([key, value]) => key.toLowerCase() === 'request' && value.toLowerCase() === 'getmap')
+      ) {
         images.push({service: url.pathname, url: url.toString(), timestamped: url.searchParams.has('_ts')});
       }
     });
@@ -51,7 +53,6 @@ test.describe('Attribute filters', () => {
     expect(firstThematic?.timestamped).toBe(false);
     expect(new URL(request1.url()).searchParams.has('_ts')).toBe(true);
     expect(new URL(request2.url()).searchParams.has('_ts')).toBe(true);
-
   });
 
   describeA11y(() => {

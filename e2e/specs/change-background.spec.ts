@@ -16,17 +16,20 @@ test.describe('Map operation', () => {
     const themeRequests: string[] = [];
     const themeResponses: number[] = [];
     const isTheme = (url: string) => new URL(url).pathname.endsWith('/assets/esri-theme/light/main.css');
-    page.on('request', request => {
+    page.on('request', (request) => {
       if (isTheme(request.url())) themeRequests.push(request.url());
     });
-    page.on('response', response => {
+    page.on('response', (response) => {
       if (isTheme(response.url())) themeResponses.push(response.status());
     });
     const capabilities: string[] = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
-      if (url.hostname === 'maps.zh.ch' && /\/wms\/ARE.*Background/i.test(url.pathname) &&
-          [...url.searchParams.entries()].some(([key, value]) => key.toLowerCase() === 'request' && value.toLowerCase() === 'getcapabilities')) {
+      if (
+        url.hostname === 'maps.zh.ch' &&
+        /\/wms\/ARE.*Background/i.test(url.pathname) &&
+        [...url.searchParams.entries()].some(([key, value]) => key.toLowerCase() === 'request' && value.toLowerCase() === 'getcapabilities')
+      ) {
         capabilities.push(url.pathname.split('/').pop()!);
       }
     });
@@ -73,7 +76,7 @@ test.describe('Map operation', () => {
     await useHar();
     captureConsole();
     const errors: string[] = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', (error) => errors.push(error.message));
     await openUrlWithCoordinates('2685889', '1250981');
     const nav = page.locator('navbar');
     for (let i = 0; i < 2; i++) {

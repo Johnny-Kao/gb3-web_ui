@@ -370,7 +370,7 @@ describe('EsriMapService', () => {
     service = TestBed.inject(EsriMapService);
     service.addGb2WmsLayer(item, 0);
     const layer = mapMock.layers.find((entry) => entry.id === item.id) as WMSLayer;
-    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => {});
+    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => undefined);
     layer.customLayerParameters = {existing: 'retained'};
 
     service.setAttributeFilters([{name: 'filter', value: 'a'}], item);
@@ -379,7 +379,13 @@ describe('EsriMapService', () => {
     const original = layer.customLayerParameters;
 
     service.setAttributeFilters([{name: 'filter', value: 'a'}], item);
-    service.setAttributeFilters([{name: 'filter', value: 'b'}, {name: 'filter', value: 'a'}], item);
+    service.setAttributeFilters(
+      [
+        {name: 'filter', value: 'b'},
+        {name: 'filter', value: 'a'},
+      ],
+      item,
+    );
     service.setAttributeFilters([], item);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(layer.customLayerParameters).toBe(original);
@@ -403,7 +409,7 @@ describe('EsriMapService', () => {
     service = TestBed.inject(EsriMapService);
     service.addGb2WmsLayer(item, 0);
     const layer = mapMock.layers.find((entry) => entry.id === item.id) as WMSLayer;
-    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => {});
+    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => undefined);
     expect(layer.customLayerParameters).toEqual({from: '2024', to: '2025'});
 
     service.setTimeSliderExtent({start: new Date(2024, 5, 1), end: new Date(2025, 5, 1)}, item);
@@ -416,16 +422,26 @@ describe('EsriMapService', () => {
   it('configures initial time and attribute parameters before attachment without refreshing', () => {
     const initial = {start: new Date(2024, 0, 1), end: new Date(2025, 0, 1)};
     const item = createGb2WmsMapItemMock(
-      'initial-filters', 1, true, 1, 'initial-filters', false, initial,
+      'initial-filters',
+      1,
+      true,
+      1,
+      'initial-filters',
+      false,
+      initial,
       [{name: 'Category', parameter: 'category', filterValues: [{name: 'A', values: ['A'], isActive: false}]}],
       {
-        name: 'Year', dateFormat: 'YYYY', minimumDate: '2020', maximumDate: '2030',
-        alwaysMaxRange: false, sourceType: 'parameter',
+        name: 'Year',
+        dateFormat: 'YYYY',
+        minimumDate: '2020',
+        maximumDate: '2030',
+        alwaysMaxRange: false,
+        sourceType: 'parameter',
         source: {startRangeParameter: 'from', endRangeParameter: 'to', layerIdentifiers: []},
       },
     );
     service = TestBed.inject(EsriMapService);
-    const refresh = vi.spyOn(WMSLayer.prototype, 'refresh').mockImplementation(() => {});
+    const refresh = vi.spyOn(WMSLayer.prototype, 'refresh').mockImplementation(() => undefined);
     try {
       service.addGb2WmsLayer(item, 0);
       const layer = mapMock.layers.find((entry) => entry.id === item.id) as WMSLayer;
@@ -443,23 +459,27 @@ describe('EsriMapService', () => {
   it('retains equivalent time sublayers and refreshes only for changed selections', () => {
     const extent = {start: new Date('2020-01-01T00:00:00Z'), end: new Date('2022-01-01T00:00:00Z')};
     const item = createGb2WmsMapItemMock('time-layers', 4, true, 1, 'time-layers', false, extent, undefined, {
-      name: 'Year', dateFormat: 'YYYY', minimumDate: '2020', maximumDate: '2024',
-      alwaysMaxRange: false, sourceType: 'layer',
-      source: {layers: [
-        {layerName: 'layer0_time-layers', date: '2020'},
-        {layerName: 'layer1_time-layers', date: '2021'},
-        {layerName: 'layer2_time-layers', date: '2022'},
-      ]},
+      name: 'Year',
+      dateFormat: 'YYYY',
+      minimumDate: '2020',
+      maximumDate: '2024',
+      alwaysMaxRange: false,
+      sourceType: 'layer',
+      source: {
+        layers: [
+          {layerName: 'layer0_time-layers', date: '2020'},
+          {layerName: 'layer1_time-layers', date: '2021'},
+          {layerName: 'layer2_time-layers', date: '2022'},
+        ],
+      },
     });
     service = TestBed.inject(EsriMapService);
     service.addGb2WmsLayer(item, 0);
     const layer = mapMock.layers.find((entry) => entry.id === item.id) as WMSLayer;
-    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => {});
+    const refresh = vi.spyOn(layer, 'refresh').mockImplementation(() => undefined);
     const previous = layer.sublayers;
     const original = previous.toArray();
-    expect(original.map((entry) => entry.name)).toEqual([
-      'layer3_time-layers', 'layer1_time-layers', 'layer0_time-layers',
-    ]);
+    expect(original.map((entry) => entry.name)).toEqual(['layer3_time-layers', 'layer1_time-layers', 'layer0_time-layers']);
 
     service.setTimeSliderExtent({start: extent.start, end: new Date('2022-01-01T00:00:00Z')}, item);
     expect(refresh).not.toHaveBeenCalled();
@@ -468,7 +488,9 @@ describe('EsriMapService', () => {
     service.setTimeSliderExtent({start: new Date('2021-01-01T00:00:00Z'), end: new Date('2023-01-01T00:00:00Z')}, item);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(layer.sublayers.map((entry) => entry.name).toArray()).toEqual([
-      'layer3_time-layers', 'layer2_time-layers', 'layer1_time-layers',
+      'layer3_time-layers',
+      'layer2_time-layers',
+      'layer1_time-layers',
     ]);
     expect(layer.sublayers.getItemAt(0)).toBe(original[0]);
     expect(layer.sublayers.getItemAt(2)).toBe(original[1]);

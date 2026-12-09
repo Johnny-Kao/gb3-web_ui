@@ -233,8 +233,7 @@ export const test = base.extend<Gb3Fixtures>({
               const left = new URL(canonicalizeUrl(a));
               const right = new URL(canonicalizeUrl(b));
               const isWmsImage = (url: URL) =>
-                url.searchParams.get('service')?.toLowerCase() === 'wms' &&
-                url.searchParams.get('request')?.toLowerCase() === 'getmap';
+                url.searchParams.get('service')?.toLowerCase() === 'wms' && url.searchParams.get('request')?.toLowerCase() === 'getmap';
               if (isWmsImage(left) && isWmsImage(right)) {
                 left.searchParams.delete('_ts');
                 right.searchParams.delete('_ts');

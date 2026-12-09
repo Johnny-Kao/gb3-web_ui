@@ -26,7 +26,9 @@ export const APP_ROUTES: Routes = [
         loadChildren: () => {
           // Start the map stylesheet alongside the route bundle, without blocking navigation.
           // initializeMap still awaits the same promise and owns error reporting/retry.
-          void inject(EsriStylesLoaderService).ensureLoaded().catch(() => undefined);
+          void inject(EsriStylesLoaderService)
+            .ensureLoaded()
+            .catch(() => undefined);
           return import('./map/map.routes').then((r) => r.MAP_ROUTES);
         },
         title: createRouteTitle('GIS-Browser'),
@@ -66,7 +68,9 @@ export const APP_ROUTES: Routes = [
         loadChildren: () => {
           // Start the map stylesheet alongside the route bundle, without blocking navigation.
           // initializeMap still awaits the same promise and owns error reporting/retry.
-          void inject(EsriStylesLoaderService).ensureLoaded().catch(() => undefined);
+          void inject(EsriStylesLoaderService)
+            .ensureLoaded()
+            .catch(() => undefined);
           return import('./embedded-page/embedded-map-page.routes').then((r) => r.EMBEDDED_MAP_PAGE_ROUTES);
         },
         title: createRouteTitle('GIS-Browser'),
