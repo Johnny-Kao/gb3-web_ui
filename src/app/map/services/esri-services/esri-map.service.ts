@@ -14,6 +14,7 @@ import {
   WmsFilterValue,
 } from '../../../shared/interfaces/topic.interface';
 import {ConfigService} from '../../../shared/services/config.service';
+import {Basemap as BasemapDefinition} from '../../../shared/interfaces/basemap.interface';
 import {LoadingState} from '../../../shared/types/loading-state.type';
 import {ViewProcessState} from '../../../shared/types/view-process-state.type';
 import {ZoomType} from '../../../shared/types/zoom.type';
@@ -135,6 +136,7 @@ export class EsriMapService implements MapService {
   private readonly previousPrintPreviewHandle = signal<ResourceHandle | null>(null);
   public readonly mapContainerElement = signal<HTMLDivElement | null>(null);
   private readonly isEditModeActive = signal(false);
+  private viewLifetime: AbortController | undefined;
   private readonly viewPadding = signal<MapViewPadding | undefined>(undefined, {
     equal: (a, b) => a?.top === b?.top && a?.left === b?.left && a?.bottom === b?.bottom && a?.right === b?.right,
   });
@@ -256,7 +258,11 @@ export class EsriMapService implements MapService {
   }
 
   public deInit() {
+    const view = this.esriMapViewService.mapView();
+    this.viewLifetime?.abort();
+    this.viewLifetime = undefined;
     this.esriMapViewService.mapView.set(undefined);
+    view?.destroy();
     this.mapInitialized.set(false);
     this.mapContainerElement.set(null);
     this.viewPadding.set(undefined);
@@ -322,6 +328,9 @@ export class EsriMapService implements MapService {
   }
 
   public addGb2WmsLayer(mapItem: Gb2WmsActiveMapItem, position: number) {
+    if (this.esriMapViewService.findEsriLayer(mapItem.id)) {
+      return;
+    }
     const esriLayer = this.createWmsLayer(
       mapItem.id,
       mapItem.title,
@@ -337,21 +346,25 @@ export class EsriMapService implements MapService {
       })),
       this.wmsImageFormatMimeType,
     );
+    // Configure the first image request before attaching the layer; refresh is only needed for runtime changes.
     if (mapItem.settings.timeSliderExtent) {
       // apply initial time slider settings
-      this.setEsriTimeSliderExtent(mapItem.settings.timeSliderExtent, mapItem, esriLayer);
+      this.setEsriTimeSliderExtent(mapItem.settings.timeSliderExtent, mapItem, esriLayer, false);
     }
     if (mapItem.settings.filterConfigurations) {
       const attributeFilterParameters = this.gb3TopicsService.transformFilterConfigurationToParameters(
         mapItem.settings.filterConfigurations,
       );
       // apply initial attribute filter settings
-      this.setEsriAttributeFilters(attributeFilterParameters, esriLayer);
+      this.setEsriAttributeFilters(attributeFilterParameters, esriLayer, false);
     }
     this.addLayer(esriLayer, position);
   }
 
   public addExternalWmsLayer(mapItem: ExternalWmsActiveMapItem, position: number) {
+    if (this.esriMapViewService.findEsriLayer(mapItem.id)) {
+      return;
+    }
     const esriLayer = this.createWmsLayer(
       mapItem.id,
       mapItem.title,
@@ -365,6 +378,9 @@ export class EsriMapService implements MapService {
   }
 
   public addExternalKmlLayer(mapItem: ExternalKmlActiveMapItem, position: number) {
+    if (this.esriMapViewService.findEsriLayer(mapItem.id)) {
+      return;
+    }
     const esriLayer: Layer = new KMLLayer({
       id: mapItem.id,
       title: mapItem.title,
@@ -871,28 +887,29 @@ export class EsriMapService implements MapService {
     return new Point({spatialReference: {wkid: srs}, x: coordinates[0], y: coordinates[1]});
   }
 
-  private setEsriTimeSliderExtent(timeExtent: TimeExtent, mapItem: Gb2WmsActiveMapItem, esriLayer: Layer) {
+  private setEsriTimeSliderExtent(timeExtent: TimeExtent, mapItem: Gb2WmsActiveMapItem, esriLayer: Layer, refresh = true) {
     if (esriLayer instanceof WMSLayer && mapItem.settings.timeSliderConfiguration) {
       switch (mapItem.settings.timeSliderConfiguration.sourceType) {
         case 'parameter':
-          this.applyTimeSliderCustomParameters(esriLayer, timeExtent, mapItem.settings.timeSliderConfiguration);
+          if (this.applyTimeSliderCustomParameters(esriLayer, timeExtent, mapItem.settings.timeSliderConfiguration) && refresh) {
+            esriLayer.refresh();
+          }
           break;
         case 'layer':
-          this.synchronizeTimeSliderLayers(esriLayer, timeExtent, mapItem);
+          if (this.synchronizeTimeSliderLayers(esriLayer, timeExtent, mapItem) && refresh) {
+            esriLayer.refresh();
+          }
           break;
       }
-      esriLayer.refresh();
     }
   }
 
-  private setEsriAttributeFilters(attributeFilterParameters: WmsFilterValue[], esriLayer: Layer) {
+  private setEsriAttributeFilters(attributeFilterParameters: WmsFilterValue[], esriLayer: Layer, refresh = true) {
     if (esriLayer instanceof WMSLayer) {
-      const customLayerParameters: {[index: string]: string} = esriLayer.customLayerParameters ?? {};
-      attributeFilterParameters.forEach((attributeFilterParameter) => {
-        customLayerParameters[attributeFilterParameter.name] = attributeFilterParameter.value;
-      });
-      esriLayer.customLayerParameters = customLayerParameters;
-      esriLayer.refresh();
+      const parameters = Object.fromEntries(attributeFilterParameters.map(({name, value}) => [name, value]));
+      if (this.updateWmsCustomParameters(esriLayer, parameters) && refresh) {
+        esriLayer.refresh();
+      }
     }
   }
 
@@ -910,15 +927,20 @@ export class EsriMapService implements MapService {
     const timeSliderParameterSource = timeSliderConfiguration.source as TimeSliderParameterSource;
     const dateFormat = timeSliderConfiguration.dateFormat;
 
-    esriLayer.customLayerParameters = esriLayer.customLayerParameters ?? {};
-    esriLayer.customLayerParameters[timeSliderParameterSource.startRangeParameter] = this.timeService.getDateAsFormattedString(
-      timeSliderExtent.start,
-      dateFormat,
-    );
-    esriLayer.customLayerParameters[timeSliderParameterSource.endRangeParameter] = this.timeService.getDateAsFormattedString(
-      timeSliderExtent.end,
-      dateFormat,
-    );
+    return this.updateWmsCustomParameters(esriLayer, {
+      [timeSliderParameterSource.startRangeParameter]: this.timeService.getDateAsFormattedString(timeSliderExtent.start, dateFormat),
+      [timeSliderParameterSource.endRangeParameter]: this.timeService.getDateAsFormattedString(timeSliderExtent.end, dateFormat),
+    });
+  }
+
+  private updateWmsCustomParameters(esriLayer: WMSLayer, parameters: Record<string, string>): boolean {
+    const current = esriLayer.customLayerParameters ?? {};
+    if (Object.entries(parameters).every(([name, value]) => current[name] === value)) {
+      return false;
+    }
+
+    esriLayer.customLayerParameters = {...current, ...parameters};
+    return true;
   }
 
   /**
@@ -931,67 +953,81 @@ export class EsriMapService implements MapService {
    * Therefore, first all time slider specific sub-layers are filtered. And from those only the ones which have a date inside the current
    * time extent are selected to be visible.
    */
-  private synchronizeTimeSliderLayers(esriLayer: WMSLayer, timeSliderExtent: TimeExtent, mapItem: Gb2WmsActiveMapItem) {
+  private synchronizeTimeSliderLayers(esriLayer: WMSLayer, timeSliderExtent: TimeExtent, mapItem: Gb2WmsActiveMapItem): boolean {
     if (!mapItem.settings.timeSliderConfiguration) {
-      return;
+      return false;
     }
 
     const timeSliderConfig = mapItem.settings.timeSliderConfiguration;
     const timeSliderLayerSource = timeSliderConfig.source as TimeSliderLayerSource;
-    const timeSliderLayerNames = timeSliderLayerSource.layers.map((layer) => layer.layerName);
+    const timeSliderLayerNames = new Set(timeSliderLayerSource.layers.map((layer) => layer.layerName));
     const visibleTimeSliderLayers = mapItem.settings.layers.filter(
-      (layer) => this.timeSliderService.isLayerVisible(layer, mapItem.settings.timeSliderConfiguration, timeSliderExtent) === true,
-    );
-    // include all layers that are not specified in the time slider config
-    const esriSublayers = esriLayer.sublayers.filter((sublayer) => !timeSliderLayerNames.includes(sublayer.name));
-    // now add all layers that are in the time slider config and within the current time extent
+      (layer) => this.timeSliderService.isLayerVisible(layer, timeSliderConfig, timeSliderExtent) === true,
+    ).reverse();
+    const current = esriLayer.sublayers.toArray();
+    const unchanged = current.filter((sublayer) => !timeSliderLayerNames.has(sublayer.name));
+    const matches = (sublayer: WMSSublayer | undefined, layer: (typeof visibleTimeSliderLayers)[number]) =>
+      sublayer?.id === layer.id && sublayer.name === layer.layer && sublayer.title === layer.title && sublayer.visible === true;
+
+    if (
+      current.length === unchanged.length + visibleTimeSliderLayers.length &&
+      unchanged.every((sublayer, index) => current[index] === sublayer) &&
+      visibleTimeSliderLayers.every((layer, index) => matches(current[unchanged.length + index], layer))
+    ) {
+      return false;
+    }
+
+    // Preserve the existing order and non-time layers. Reuse matching time layers when possible.
+    const available = current.filter((sublayer) => timeSliderLayerNames.has(sublayer.name));
+    const esriSublayers = esriLayer.sublayers.filter((sublayer) => !timeSliderLayerNames.has(sublayer.name));
     esriSublayers.addMany(
-      visibleTimeSliderLayers
-        .map(
-          (layer) =>
-            new WMSSublayer({
-              id: layer.id,
-              name: layer.layer,
-              title: layer.title,
-              visible: true,
-            } as WMSSublayerProperties),
-        )
-        .reverse(), // reverse the order of the sublayers because the order in the GB3 interfaces (Topic, ActiveMapItem) is inverted to the
-      // order of the WMS specifications
+      visibleTimeSliderLayers.map((layer) => {
+        const index = available.findIndex((sublayer) => matches(sublayer, layer));
+        return index >= 0 ? available.splice(index, 1)[0] : new WMSSublayer({
+          id: layer.id,
+          name: layer.layer,
+          title: layer.title,
+          visible: true,
+        } as WMSSublayerProperties);
+      }),
     );
     esriLayer.sublayers = esriSublayers;
+    return true;
   }
 
   private createMap(initialBasemapId: string): EsriMap {
+    const baseMap = this.basemapConfigService.availableBasemaps.find((item) => item.id === initialBasemapId);
     return new EsriMap({
       basemap: new Basemap({
-        baseLayers: this.basemapConfigService.availableBasemaps.map((baseMap) => {
-          switch (baseMap.type) {
-            case 'wms':
-              return new WMSLayer({
-                id: baseMap.id,
-                url: baseMap.url,
-                title: baseMap.title,
-                spatialReference: new SpatialReference({wkid: baseMap.srsId}),
-                sublayers: baseMap.layers.map((basemapLayer) => ({name: basemapLayer.name})),
-                visible: initialBasemapId === baseMap.id,
-                imageFormat: this.wmsImageFormatMimeType,
-              });
-            case 'blank':
-              return new FeatureLayer({
-                id: baseMap.id,
-                geometryType: 'point', // a feature layer needs a geometry and 'point' is the simplest one
-                objectIdField: 'ObjectID', // a feature layer needs this property even if its never used
-                title: baseMap.title,
-                source: [], // empty source as this is a blank basemap
-                spatialReference: new SpatialReference({wkid: this.configService.mapConfig.defaultMapConfig.srsId}),
-                visible: initialBasemapId === baseMap.id,
-                copyright: DEFAULT_COPYRIGHT,
-              });
-          }
-        }),
+        baseLayers: baseMap ? [this.createBasemapLayer(baseMap)] : [],
       }),
     });
+  }
+
+  private createBasemapLayer(baseMap: BasemapDefinition): Layer {
+    switch (baseMap.type) {
+      case 'wms':
+        return new WMSLayer({
+          id: baseMap.id,
+          url: baseMap.url,
+          title: baseMap.title,
+          spatialReference: new SpatialReference({wkid: baseMap.srsId}),
+          sublayers: baseMap.layers.map((basemapLayer) => ({name: basemapLayer.name})),
+          visible: true,
+          imageFormat: this.wmsImageFormatMimeType,
+        });
+      case 'blank':
+        return new FeatureLayer({
+          id: baseMap.id,
+          geometryType: 'point', // a feature layer needs a geometry and 'point' is the simplest one
+          objectIdField: 'ObjectID', // a feature layer needs this property even if its never used
+          title: baseMap.title,
+          source: [], // empty source as this is a blank basemap
+          spatialReference: new SpatialReference({wkid: this.configService.mapConfig.defaultMapConfig.srsId}),
+          visible: true,
+          copyright: DEFAULT_COPYRIGHT,
+        });
+    }
   }
 
   private setMapView(
@@ -1049,20 +1085,27 @@ export class EsriMapService implements MapService {
   }
 
   private attachMapViewListeners() {
-    reactiveUtils.when(
-      () => this.getMapView().stationary,
+    const view = this.getMapView();
+    const lifetime = new AbortController();
+    this.viewLifetime = lifetime;
+    view.addHandles(reactiveUtils.when(
+      () => view.stationary,
       () => this.updateMapConfig(),
-    );
+    ));
 
     // ensure that the reference distance is calculated after the map is ready, since the scale listener only fires after the first change
-    reactiveUtils.whenOnce(() => this.getMapView().ready).then(() => this.updateReferenceDistance());
-    reactiveUtils.watch(
-      () => this.getMapView().scale,
+    void reactiveUtils.whenOnce(() => view.ready, lifetime.signal).then(() => {
+      if (!lifetime.signal.aborted) this.updateReferenceDistance();
+    }).catch((error: unknown) => {
+      if (!lifetime.signal.aborted) this.errorHandler.handleError(error);
+    });
+    view.addHandles(reactiveUtils.watch(
+      () => view.scale,
       () => this.updateReferenceDistance(),
-    );
+    ));
 
-    reactiveUtils.on(
-      () => this.esriMapViewService.mapView(),
+    view.addHandles(reactiveUtils.on(
+      () => view,
       'click',
       async (event: ClickEvent) => {
         // Tool handles all clicks, and as long as a tool is active, but hasn't fully initialized yet, we don't want any interaction on the map.
@@ -1084,6 +1127,7 @@ export class EsriMapService implements MapService {
           }
           const layersToTest = map.layers.filter((layer) => this.configService.mapConfig.editableLayerIds.includes(layer.id)).toArray();
           const {results} = await this.getMapView().hitTest(event, {include: layersToTest});
+          if (lifetime.signal.aborted) return;
           const selectedFeature = HitTestSelectionUtils.selectFeatureFromHitTestResult(results as GraphicHit[]);
           if (selectedFeature) {
             this.isEditModeActive.set(true);
@@ -1091,19 +1135,20 @@ export class EsriMapService implements MapService {
           }
         }
       },
-    );
+    ));
 
-    reactiveUtils.watch(
-      () => this.getMapView().rotation,
+    view.addHandles(reactiveUtils.watch(
+      () => view.rotation,
       (rotation) => {
         this.dispatchRotationEvent(rotation);
       },
-    );
+    ));
 
-    reactiveUtils
-      .whenOnce(() => this.getMapView().ready && this.transformationService.projectionOperatorLoaded)
+    void reactiveUtils
+      .whenOnce(() => view.ready && this.transformationService.projectionOperatorLoaded, lifetime.signal)
       .then(() => {
-        const {effectiveMaxScale, effectiveMinScale, effectiveMaxZoom, effectiveMinZoom} = this.getMapView().constraints;
+        if (lifetime.signal.aborted) return;
+        const {effectiveMaxScale, effectiveMinScale, effectiveMaxZoom, effectiveMinZoom} = view.constraints;
 
         this.effectiveMaxZoom = effectiveMaxZoom!;
         this.effectiveMinZoom = effectiveMinZoom!;
@@ -1115,36 +1160,38 @@ export class EsriMapService implements MapService {
             calculatedMaxScale: effectiveMaxScale!,
           }),
         );
+      }).catch((error: unknown) => {
+        if (!lifetime.signal.aborted) this.errorHandler.handleError(error);
       });
 
-    reactiveUtils.on(
-      () => this.esriMapViewService.mapView(),
+    view.addHandles(reactiveUtils.on(
+      () => view,
       'layerview-create',
       (event: LayerViewCreateEvent) => {
         this.attachLayerViewListeners(event.layerView);
       },
-    );
+    ));
   }
 
   private attachLayerListeners(esriLayer: Layer) {
     // watch and initialize the loading state by observing the 'loadStatus' property
-    reactiveUtils.watch(
+    esriLayer.addHandles(reactiveUtils.watch(
       () => esriLayer.loadStatus,
       (loadStatus) => {
         this.updateLoadingState(loadStatus, esriLayer.id);
       },
-    );
+    ));
     this.updateLoadingState(esriLayer.loadStatus, esriLayer.id);
   }
 
   private attachLayerViewListeners(esriLayerView: LayerView) {
     // watch and initialize the view process state by observing the 'updating' property
-    reactiveUtils.watch(
+    esriLayerView.addHandles(reactiveUtils.watch(
       () => esriLayerView.updating,
       (updating) => {
         this.updateViewProcessState(updating, esriLayerView.layer?.id);
       },
-    );
+    ));
     this.updateViewProcessState(esriLayerView.updating, esriLayerView.layer?.id);
   }
 
@@ -1215,9 +1262,23 @@ export class EsriMapService implements MapService {
   }
 
   private switchBasemap(basemapId: string) {
-    this.getMapView().map?.basemap?.baseLayers.forEach((baseLayer) => {
-      baseLayer.visible = basemapId === baseLayer.id;
+    const baseLayers = this.getMapView().map?.basemap?.baseLayers;
+    if (!baseLayers) {
+      return;
+    }
+
+    const existingLayer = baseLayers.find((layer) => layer.id === basemapId);
+    baseLayers.forEach((layer) => {
+      layer.visible = layer === existingLayer;
     });
+
+    if (!existingLayer) {
+      const baseMap = this.basemapConfigService.availableBasemaps.find((item) => item.id === basemapId);
+      if (baseMap) {
+        // Keep previously selected layers in this MapView so revisiting a basemap reuses its loaded resources.
+        baseLayers.add(this.createBasemapLayer(baseMap));
+      }
+    }
   }
 
   private getWmsOverrideInterceptor(accessToken?: string): RequestInterceptor {
