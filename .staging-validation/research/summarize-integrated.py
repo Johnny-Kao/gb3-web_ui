@@ -28,7 +28,7 @@ def fmt(n):
     return 'n/a' if n is None else f'{n:,.2f}'
 def change(n):
     return 'n/a' if n is None else f'{n:+.1f}%'
-lines=['# Integrated benchmark','Same runner, identical recorded HAR, Nginx, fresh Chromium context; 3 repeats per scenario. Positive percentages mean reductions. Failed scenarios excluded from timing comparisons. Browser CPU is sampled process CPU seconds; RSS sums may double-count shared pages. PSS is reported only when available. GPU dedicated memory is not measured.']
+lines=['# Integrated benchmark','Same runner, identical recorded HAR, Nginx, fresh Chromium context; 5 repeats per scenario. Positive percentages mean reductions. Failed scenarios excluded from timing comparisons. Browser CPU is sampled process CPU seconds; RSS sums may double-count shared pages. PSS is reported only when available. GPU dedicated memory is not measured.']
 for s,b in base.items():
     lines+=['','## '+s,'| Variant | Pass | Wall ms | Reduction | CPU sec | CPU reduction | Peak RSS MiB | RSS reduction | Peak PSS MiB | JS/CSS KiB |','|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
     for name in variants:
@@ -37,7 +37,7 @@ for s,b in base.items():
         lines.append('| '+name+' | '+str(m.get('passed',0))+'/'+str(m.get('total',0))+' | '+fmt(m.get('elapsedMs'))+' | '+change(percent(m.get('elapsedMs'),b.get('elapsedMs')))+' | '+fmt(m.get('cpuSeconds'))+' | '+change(percent(m.get('cpuSeconds'),b.get('cpuSeconds')))+' | '+fmt(mb('peakRssBytes'))+' | '+change(percent(m.get('peakRssBytes'),b.get('peakRssBytes')))+' | '+fmt(mb('peakPssBytes'))+' | '+fmt(m['codeTransferBytes']/1024 if m.get('codeTransferBytes') is not None else None)+' |')
 lines+=['','## Startup and equal-weight workload totals','Startup is median of recorded initial map-ready observations, before onboarding dismissal. Workload sum uses the medians of all four successful scenarios, not a population-weighted prediction.','| Variant | Map-ready ms | Reduction | Sum scenario medians ms | Reduction | Nginx CPU sec (batch) | Nginx peak RAM MiB |','|---|---:|---:|---:|---:|---:|---:|']
 def workload(d):
-    if len(base)!=4 or any(d['scenarios'].get(s,{}).get('passed')!=3 for s in base):return None
+    if len(base)!=4 or any(d['scenarios'].get(s,{}).get('passed')!=5 for s in base):return None
     return sum(d['scenarios'][s]['elapsedMs'] for s in base)
 def ready(d):
     return med([x['elapsedMs'] for x in d['mapReady'] if isinstance(x.get('elapsedMs'),(float,int))])

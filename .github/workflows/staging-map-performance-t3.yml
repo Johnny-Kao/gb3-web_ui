@@ -9,7 +9,7 @@ concurrency:
   group: staging-map-performance-t3
   cancel-in-progress: true
 env:
-  STAGING_HEAD: 'bde4710458755d5546dbe9c4391ec57498b77cc5'
+  STAGING_HEAD: '9491d666c876b8c42670cf887d1e487d9fce4dbc'
   UPSTREAM_BASE: '727a511b94b0b661a55bbe259e2a52a51faa1506'
   NODE_OPTIONS: '--max-old-space-size=8192'
   CI: '1'
@@ -29,7 +29,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: |
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           git diff --check "$UPSTREAM_BASE" HEAD
           git diff --stat "$UPSTREAM_BASE" HEAD
           npm ci --ignore-scripts
@@ -65,7 +65,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: |
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           npm ci --ignore-scripts
           npm run build-${{ matrix.environment }}
   e2e:
@@ -87,7 +87,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: |
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           npm ci --ignore-scripts
           xvfb-run --auto-servernum npm run e2e -- --configuration ci --test-project ${{ matrix.browser }}
         env:
@@ -113,7 +113,7 @@ jobs:
           node-version: '24'
           cache: npm
       - run: |
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           npm ci --ignore-scripts
           xvfb-run --auto-servernum npm run a11y -- --configuration ci
         env:
@@ -136,7 +136,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           docker build --build-arg TARGET_ENVIRONMENT=production -t gb3-staging-proof .
           docker run --rm -d --name gb3-staging-proof -p 127.0.0.1:4200:8080 gb3-staging-proof
           trap 'docker rm -f gb3-staging-proof >/dev/null 2>&1 || true' EXIT
@@ -168,7 +168,7 @@ jobs:
         run: |
           cp -a .staging-validation "$RUNNER_TEMP/staging-validation"
           git checkout --detach "$STAGING_HEAD"
-          test "$(git rev-parse HEAD)" = "$STAGING_HEAD"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$STAGING_HEAD"
           git diff --check "$UPSTREAM_BASE" HEAD
       - uses: actions/setup-node@v7
         with:
@@ -210,8 +210,8 @@ jobs:
               cp -a dist/browser/. "$RUNNER_TEMP/baseline-build/"
             fi
             if [[ "$variant" == all ]]; then
-              git diff --exit-code "$STAGING_HEAD" -- src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts Dockerfile .docker/configfile.conf scripts/precompress-assets.mjs
-              node scripts/precompress-assets.mjs dist/browser
+              git diff --exit-code "$STAGING_HEAD" -- src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts Dockerfile .docker/configfile.conf scripts/precompress-assets.mjs package.json
+              npm run precompress-assets -- dist/browser
             fi
             export GB3_INTEGRATED_BENCHMARK=1 GB3_BENCHMARK_VARIANT="$variant"
             docker run --rm -d --name gb3-perf -p 127.0.0.1:4200:8080 \
@@ -229,7 +229,7 @@ jobs:
             xvfb-run --auto-servernum npx playwright test \
               e2e/specs/change-background.spec.ts e2e/specs/attribute-filter.spec.ts e2e/specs/map-pan-zoom-rotate.spec.ts \
               --project chromium --grep 'changes base map when selecting|restores the map after leaving and returning to its route|triggers new WMS requests when attribute filters are applied|Moves the map around and updates scale/pos' \
-              --repeat-each=3 --workers=1 --retries=0 2>&1 | tee "research-results/$variant.log"
+              --repeat-each=5 --workers=1 --retries=0 2>&1 | tee "research-results/$variant.log"
             code=${PIPESTATUS[0]}
             set -e
             python research/nginx-system-metrics.py "$variant" after
