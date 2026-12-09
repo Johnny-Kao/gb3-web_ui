@@ -1,0 +1,112 @@
+name: Staging - Firefox map readiness differential
+on:
+  push:
+    branches: ['validation/firefox-map-ready']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: firefox-map-ready
+  cancel-in-progress: true
+env:
+  STAGING_HEAD: '9491d666c876b8c42670cf887d1e487d9fce4dbc'
+  UPSTREAM_BASE: '727a511b94b0b661a55bbe259e2a52a51faa1506'
+  NODE_OPTIONS: '--max-old-space-size=8192'
+  CI: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+jobs:
+  readiness-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: RED and GREEN for late projection completion
+        shell: bash
+        run: |
+          set -euo pipefail
+          service=src/app/map/services/esri-services/esri-map.service.ts
+          transform=src/app/map/services/esri-services/transformation.service.ts
+          spec=src/app/map/services/esri-services/esri-map.service.spec.ts
+          mkdir -p evidence
+          cp ".firefox-validation/$spec" "$spec"
+          set +e
+          npx ng test --no-watch --no-progress --include "$spec" 2>&1 | tee evidence/red.log
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" -ne 0
+          grep -q 'marks the map ready when projection loading completes after the view is ready' evidence/red.log
+          grep -Eq '1 failed.*[0-9]+ passed' evidence/red.log
+          cp ".firefox-validation/$service" "$service"
+          cp ".firefox-validation/$transform" "$transform"
+          npx ng test --no-watch --no-progress --include "$spec" 2>&1 | tee evidence/green.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: readiness-contract-evidence
+          path: evidence/
+          retention-days: 7
+  firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Compare upstream, staging and explicit projection completion
+        shell: bash
+        env:
+          HOME: /root
+        run: |
+          set -euo pipefail
+          service=src/app/map/services/esri-services/esri-map.service.ts
+          transform=src/app/map/services/esri-services/transformation.service.ts
+          routes=src/app/app.routes.ts
+          mkdir -p evidence
+          for variant in baseline staging fixed; do
+            echo "::group::$variant"
+            if [[ "$variant" == baseline ]]; then
+              git -c safe.directory="$GITHUB_WORKSPACE" restore --source="$UPSTREAM_BASE" "$service" "$transform" "$routes" e2e/fixtures.ts
+            else
+              git -c safe.directory="$GITHUB_WORKSPACE" restore --source="$STAGING_HEAD" "$service" "$transform" "$routes" e2e/fixtures.ts
+              if [[ "$variant" == fixed ]]; then
+                cp ".firefox-validation/$service" "$service"
+                cp ".firefox-validation/$transform" "$transform"
+              fi
+            fi
+            set +e
+            xvfb-run --auto-servernum npm run e2e -- --configuration ci --test-project firefox --grep 'draws text and can edit it|draws a circle and can edit it|draws a symbol and can edit it|draws a line and can edit it|queries a selected point and updates the area when radius and location change|filters layers according to given search terms' --repeat-each=2 --workers=2 --retries=0 2>&1 | tee "evidence/$variant.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            echo "GB3_FIREFOX_VARIANT $variant exit=$status" | tee -a evidence/summary.txt
+            if [[ -d playwright-report ]]; then
+              cp -a playwright-report "evidence/$variant-report"
+            fi
+            if [[ -d test-results ]]; then
+              cp -a test-results "evidence/$variant-results"
+            fi
+            echo "::endgroup::"
+          done
+          cat evidence/summary.txt
+          grep -q 'GB3_FIREFOX_VARIANT fixed exit=0' evidence/summary.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: firefox-differential
+          path: evidence/
+          retention-days: 7
