@@ -1311,8 +1311,7 @@ export class EsriMapService implements MapService {
     let hasLayers = false;
     baseLayers.forEach((layer) => {
       layer.visible =
-        layer.id === basemapId ||
-        (baseMap?.type === 'wms' && !!baseMap.wmtsBackground && layer.id === `${baseMap.id}-wmts-background`);
+        layer.id === basemapId || (baseMap?.type === 'wms' && !!baseMap.wmtsBackground && layer.id === `${baseMap.id}-wmts-background`);
       hasLayers ||= layer.visible;
     });
 
