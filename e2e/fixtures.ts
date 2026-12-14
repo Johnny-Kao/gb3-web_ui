@@ -382,8 +382,12 @@ export const test = base.extend<Gb3Fixtures>({
 
   openUrlWithCoordinates: async ({page}, use) => {
     await use(async (x: string, y: string, shouldSkipTour: boolean = true) => {
+      const mapStart = performance.now();
       await page.goto(`/maps?x=${x}&y=${y}&scale=251&basemap=arelkbackgroundzh`, {waitUntil: 'domcontentloaded'});
       await waitForMapReady(page);
+      if (process.env['GB3_INTEGRATED_BENCHMARK'] === '1') {
+        console.log('GB3_MAP_READY_METRIC ' + JSON.stringify({variant: process.env['GB3_BENCHMARK_VARIANT'], elapsedMs: performance.now() - mapStart}));
+      }
 
       if (shouldSkipTour) {
         const skipButton = page.getByTestId('onboarding-skip');

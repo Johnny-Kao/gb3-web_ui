@@ -1,4 +1,8 @@
 import {test, expect} from '../fixtures';
+import {installResourceBenchmark} from '../utils/resource-benchmark';
+
+installResourceBenchmark(test);
+
 
 test.describe('Map pan/zoom/rotate', () => {
   test('Moves the map around and updates scale/pos', async ({page, openUrlWithCoordinates, useHar, captureConsole}) => {

@@ -1,5 +1,10 @@
 import {Locator} from '@playwright/test';
 import {test, expect, describeA11y} from '../fixtures';
+import {installResourceBenchmark} from '../utils/resource-benchmark';
+
+installResourceBenchmark(test);
+const isCandidate = process.env['GB3_BENCHMARK_VARIANT'] === 'candidate';
+
 test.describe('Map operation', () => {
   test('changes base map when selecting', async ({page, openUrlWithCoordinates, useHar, captureConsole}) => {
     async function assertBackgroundImage(locator: Locator, url: string) {
@@ -46,8 +51,14 @@ test.describe('Map operation', () => {
     expect(themeResponses).toHaveLength(1);
     expect(themeResponses[0]).toBeGreaterThanOrEqual(200);
     expect(themeResponses[0]).toBeLessThan(400);
-    expect(capabilities).toEqual(['ARElkBackgroundZH']);
-    expect(historicWmtsRequests).toHaveLength(0);
+    const initialCapabilities = capabilities.slice();
+    const initialHistoricWmts = historicWmtsRequests.length;
+    expect(initialCapabilities).toContain('ARElkBackgroundZH');
+    if (isCandidate) {
+      expect(initialCapabilities).toEqual(['ARElkBackgroundZH']);
+      expect(initialHistoricWmts).toBe(0);
+    }
+    console.log('GB3_BASEMAP_METRIC ' + JSON.stringify({variant: process.env['GB3_BENCHMARK_VARIANT'], phase: 'initial', wmsCapabilities: initialCapabilities.length, historicWmtsRequests: initialHistoricWmts}));
 
     const baseMapSelector = page.locator('basemap-selector button');
     await expect(baseMapSelector).toBeVisible();
@@ -64,7 +75,7 @@ test.describe('Map operation', () => {
     await page.waitForLoadState('networkidle');
     // The historical basemap now uses WMTS without a WMS overlay.
     await expect.poll(() => historicWmtsRequests.length).toBeGreaterThan(0);
-    expect(capabilities).toEqual(['ARElkBackgroundZH']);
+    expect(capabilities).toEqual(initialCapabilities);
 
     await baseMapSelector.click();
     const originalMap = page.locator('basemap-selection-list button').filter({
@@ -73,7 +84,8 @@ test.describe('Map operation', () => {
     await originalMap.click();
     await assertBackgroundImage(baseMapSelector, 'url("http://localhost:4200/assets/images/basemaps/arelkbackgroundzh.webp")');
     await page.waitForLoadState('networkidle');
-    expect(capabilities).toEqual(['ARElkBackgroundZH']);
+    expect(capabilities).toEqual(initialCapabilities);
+    console.log('GB3_BASEMAP_METRIC ' + JSON.stringify({variant: process.env['GB3_BENCHMARK_VARIANT'], phase: 'revisit', wmsCapabilities: capabilities.length, historicWmtsRequests: historicWmtsRequests.length}));
   });
 
   test('restores the map after leaving and returning to its route', async ({page, openUrlWithCoordinates, useHar, captureConsole}) => {

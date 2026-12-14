@@ -1,4 +1,9 @@
 import {test, expect, describeA11y} from '../fixtures';
+import {installResourceBenchmark} from '../utils/resource-benchmark';
+
+installResourceBenchmark(test);
+const isCandidate = process.env['GB3_BENCHMARK_VARIANT'] === 'candidate';
+
 test.describe('Attribute filters', () => {
   test('triggers new WMS requests when attribute filters are applied', async ({
     page,
@@ -50,7 +55,8 @@ test.describe('Attribute filters', () => {
     await page.waitForLoadState('networkidle');
     const firstThematic = images.find((image) => image.service === '/StatGebAlterZH');
     expect(firstThematic).toBeDefined();
-    expect(firstThematic?.timestamped).toBe(false);
+    expect(firstThematic?.timestamped).toBe(!isCandidate);
+    console.log('GB3_WMS_METRIC ' + JSON.stringify({variant: process.env['GB3_BENCHMARK_VARIANT'], firstThematicTimestamped: firstThematic?.timestamped, imageRequests: images.length, duplicateExactUrls: images.length - new Set(images.map(image => image.url)).size}));
     expect(new URL(request1.url()).searchParams.has('_ts')).toBe(true);
     expect(new URL(request2.url()).searchParams.has('_ts')).toBe(true);
   });

@@ -1,0 +1,103 @@
+name: Staging - latest upstream performance comparison
+on:
+  push:
+    branches: ['validation/map-performance-benchmark-v2']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: map-performance-benchmark-v2
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CI: '1'
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      NODE_OPTIONS: '--max-old-space-size=8192'
+      GB3_INTEGRATED_BENCHMARK: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Validate pinned inputs
+        run: |
+          git cat-file -e 03bed03d84efbb82b7bec6d32846d99684493b43^{commit}
+          git cat-file -e 9129c8132e2a8bf2a807c852d6b8c455ca8f938b^{commit}
+          git diff --exit-code 03bed03d84efbb82b7bec6d32846d99684493b43 9129c8132e2a8bf2a807c852d6b8c455ca8f938b -- package-lock.json
+          git merge-base --is-ancestor 03bed03d84efbb82b7bec6d32846d99684493b43 9129c8132e2a8bf2a807c852d6b8c455ca8f938b
+      - name: Benchmark exact upstream and staging runtime on one runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p research-results
+          docker pull nginx:1.31-alpine
+          trap 'docker rm -f gb3-perf >/dev/null 2>&1 || true' EXIT
+          failures=0
+          for variant in baseline candidate baseline-repeat; do
+            echo "::group::$variant"
+            ref=03bed03d84efbb82b7bec6d32846d99684493b43
+            if [[ "$variant" == candidate ]]; then ref=9129c8132e2a8bf2a807c852d6b8c455ca8f938b; fi
+            git restore --source="$ref" -- .docker/configfile.conf Dockerfile package.json src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts src/app/map/services/esri-services/transformation.service.ts
+            echo "GB3_VARIANT $variant $ref"
+            git diff --exit-code "$ref" -- src/app/app.routes.ts src/app/map/services/esri-services/esri-map.service.ts src/app/map/services/esri-services/transformation.service.ts .docker/configfile.conf package.json Dockerfile
+            rm -rf dist
+            if ! npx ng build --configuration=e2e > "research-results/$variant-build.log" 2>&1; then
+              tail -100 "research-results/$variant-build.log"
+              echo "$variant build failed" >> research-results/failures.txt
+              failures=1
+              echo "::endgroup::"
+              continue
+            fi
+            if [[ "$variant" == candidate ]]; then
+              node scripts/precompress-assets.mjs dist/browser
+            fi
+            sed 's/\$PORT/8080/g' .docker/configfile.conf > "$RUNNER_TEMP/gb3-$variant.conf"
+            export GB3_BENCHMARK_VARIANT="$variant"
+            docker run --rm -d --name gb3-perf -p 127.0.0.1:4200:8080 \
+              -v "$PWD/dist/browser:/usr/share/nginx/html:ro" \
+              -v "$PWD/.docker/nginx.conf:/etc/nginx/nginx.conf:ro" \
+              -v "$RUNNER_TEMP/gb3-$variant.conf:/etc/nginx/conf.d/default.conf:ro" nginx:1.31-alpine
+            for attempt in {1..30}; do
+              if curl -fsS http://localhost:4200/ >/dev/null; then break; fi
+              sleep 1
+            done
+            curl -fsS http://localhost:4200/ >/dev/null
+            docker exec gb3-perf nginx -t
+            python research/nginx-system-metrics.py "$variant" before
+            set +e
+            xvfb-run --auto-servernum npx playwright test \
+              e2e/specs/change-background.spec.ts e2e/specs/attribute-filter.spec.ts e2e/specs/map-pan-zoom-rotate.spec.ts \
+              --project chromium --grep 'changes base map when selecting|restores the map after leaving and returning to its route|triggers new WMS requests when attribute filters are applied|Moves the map around and updates scale/pos' \
+              --repeat-each=3 --workers=1 --retries=0 2>&1 | tee "research-results/$variant.log"
+            code=${PIPESTATUS[0]}
+            set -e
+            python research/nginx-system-metrics.py "$variant" after
+            docker rm -f gb3-perf
+            if [[ "$code" -ne 0 ]]; then
+              echo "$variant: browser regression failed ($code)" >> research-results/failures.txt
+              failures=1
+              if [[ -d test-results ]]; then
+                cp -a test-results "research-results/$variant-test-results"
+              fi
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failures"
+      - name: Summarize baseline drift and measured gains
+        if: always()
+        run: python research/summarize-integrated.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: latest-upstream-benchmark-evidence
+          path: research-results/
+          retention-days: 14
