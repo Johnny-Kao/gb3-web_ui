@@ -23,8 +23,12 @@ test.describe('Map operation', () => {
       if (isTheme(response.url())) themeResponses.push(response.status());
     });
     const capabilities: string[] = [];
+    const historicWmtsRequests: string[] = [];
     page.on('request', (request) => {
       const url = new URL(request.url());
+      if (url.hostname.endsWith('.arcgis.com') && /\/services\/wildkarte\/MapServer\//i.test(url.pathname)) {
+        historicWmtsRequests.push(request.url());
+      }
       if (
         url.hostname === 'maps.zh.ch' &&
         /\/wms\/ARE.*Background/i.test(url.pathname) &&
@@ -42,8 +46,8 @@ test.describe('Map operation', () => {
     expect(themeResponses).toHaveLength(1);
     expect(themeResponses[0]).toBeGreaterThanOrEqual(200);
     expect(themeResponses[0]).toBeLessThan(400);
-    const initialCapabilities = capabilities.length;
-    expect(initialCapabilities).toBe(1);
+    expect(capabilities).toEqual(['ARElkBackgroundZH']);
+    expect(historicWmtsRequests).toHaveLength(0);
 
     const baseMapSelector = page.locator('basemap-selector button');
     await expect(baseMapSelector).toBeVisible();
@@ -58,8 +62,9 @@ test.describe('Map operation', () => {
 
     await assertBackgroundImage(baseMapSelector, 'url("http://localhost:4200/assets/images/basemaps/arewildbackgroundzh.webp")');
     await page.waitForLoadState('networkidle');
-    expect(capabilities.filter((id) => id === 'AREWildBackgroundZH')).toHaveLength(1);
-    expect(capabilities.length).toBe(2);
+    // The historical basemap now uses WMTS without a WMS overlay.
+    await expect.poll(() => historicWmtsRequests.length).toBeGreaterThan(0);
+    expect(capabilities).toEqual(['ARElkBackgroundZH']);
 
     await baseMapSelector.click();
     const originalMap = page.locator('basemap-selection-list button').filter({
@@ -68,8 +73,7 @@ test.describe('Map operation', () => {
     await originalMap.click();
     await assertBackgroundImage(baseMapSelector, 'url("http://localhost:4200/assets/images/basemaps/arelkbackgroundzh.webp")');
     await page.waitForLoadState('networkidle');
-    expect(capabilities.filter((id) => id === 'ARElkBackgroundZH')).toHaveLength(1);
-    expect(capabilities.length).toBe(2);
+    expect(capabilities).toEqual(['ARElkBackgroundZH']);
   });
 
   test('restores the map after leaving and returning to its route', async ({page, openUrlWithCoordinates, useHar, captureConsole}) => {
